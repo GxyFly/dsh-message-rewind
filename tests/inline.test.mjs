@@ -85,14 +85,26 @@ test('invalid or empty input is refused',()=>{
 
 const sessionModule=process.env.DSH_SESSION_MODULE;
 test('installed DSH derives the same filtered context after reopening',{skip:!sessionModule},async()=>{
-  const {Session}=await import(pathToFileURL(sessionModule).href);
-  const session=populate(Session.create('inline-test-session'));
+  const moduleUrl=pathToFileURL(sessionModule);
+  const core=await import(moduleUrl.href);
+  let create;
+  if (typeof core.Session?.create === 'function') {
+    create=(id,events,header)=>core.Session.create(id,events,header,0);
+  } else {
+    const {Session}=await import(new URL('../../dsh-session-store/lib/index.js',moduleUrl));
+    const {ArraySessionData}=await import(new URL('../../dsh-session-data/lib/index.js',moduleUrl));
+    create=(id,events,header)=>Session.fromData(
+      new ArraySessionData(core.checkSessionLog(id,header,events,0,'snapshot')),
+      {mode:header ? 'restore' : 'create'},
+    );
+  }
+  const session=populate(create('inline-test-session'));
   const rewind=createInlineRewindHost();
   const req=command(session,rewind);
   await rewind.editInSession(req);
   const marker=session.snapshotEvents().find(e=>rewindMarker(e));
   assert.equal(session.deriveEventMessage(marker),null);
-  const reopened=Session.create(session.header.id,JSON.parse(JSON.stringify(session.snapshotEvents())),session.header,0);
+  const reopened=create(session.header.id,JSON.parse(JSON.stringify(session.snapshotEvents())),session.header);
   for (const instance of [session,reopened]) {
     assert.equal(instance.header.id,'inline-test-session');
     assert.deepEqual(instance.deriveMessages().flatMap(m=>m.content.map(b=>b.text)),['SYSTEM','KEEP_A','ANSWER_1','EDITED_USER']);
