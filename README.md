@@ -4,10 +4,10 @@ DeepSeek Harness 桌面插件。点历史消息下方的铅笔，修改并发送
 
 ## 安装
 
-**v0.1.6 适配 DSH Desktop 0.3.0-rc.1。** 从 [GitHub Releases](https://github.com/GxyFly/dsh-message-rewind/releases) 下载 `.tgz`，用 Desktop 自带 CLI 安装，再重启 DSH。Windows 示例，请按实际位置替换路径：
+**安装不再限制 DSH 的具体版本。** 新版若更改插件所依赖的接口，仍可能需要适配。 从 [GitHub Releases](https://github.com/GxyFly/dsh-message-rewind/releases) 下载 `.tgz`，用 Desktop 自带 CLI 安装，再重启 DSH。Windows 示例，请按实际位置替换路径：
 
 ```powershell
-& 'C:\path\to\dsh\resources\runtime\cli\bin\dsh.cmd' plugin --profile desktop add 'C:\path\to\dsh-message-rewind-0.1.6.tgz'
+& 'C:\path\to\dsh\resources\runtime\cli\bin\dsh.cmd' plugin --profile desktop add 'C:\path\to\dsh-message-rewind-0.1.7.tgz'
 ```
 
 卸载：用同一 CLI 执行 `plugin --profile desktop remove dsh-message-rewind`。已回退的模型上下文不会因此改回去；卸载后原生界面可能再次显示本地日志里的旧轮次。

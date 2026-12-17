@@ -6,14 +6,18 @@ export const inject = ['slots', 'sessions', 'remote', 'remote.commands'];
 
 /** Attach a user-message renderer through the public keyed Slot. */
 export function apply(ctx) {
+  if (typeof ctx.sessions?.binding !== 'function' || typeof ctx.remote.commands?.execute !== 'function') return;
   const {createElement:h, useState, useRef, useCallback, useMemo, useSyncExternalStore} = require('react');
+  const emptyEntries = {entries: []};
+  const emptySource = {subscribe: () => () => {}, getSnapshot: () => emptyEntries};
+  const isSource = source => typeof source?.subscribe === 'function' && typeof source?.getSnapshot === 'function';
   const useSource = source => useSyncExternalStore(
     useCallback(listener => source.subscribe(listener), [source]),
     useCallback(() => source.getSnapshot(), [source]),
   );
   function InlineHistory({sessionId}) {
     const source = ctx.sessions.binding(sessionId)?.eventSource;
-    return source ? h(InlineHistoryStyle,{source,sessionId}) : null;
+    return isSource(source) && Array.isArray(source.getSnapshot()?.entries) ? h(InlineHistoryStyle,{source,sessionId}) : null;
   }
   function InlineHistoryStyle({source,sessionId}) {
     const {entries} = useSource(source);
@@ -51,10 +55,11 @@ export function apply(ctx) {
     const [busy,setBusy]=useState(false), [error,setError]=useState(''), [copied,setCopied]=useState(false);
     const locked=useRef(false), request=useRef(null);
     const binding=ctx.sessions.binding(sessionId);
-    const snapshot=useSyncExternalStore(binding.session.subscribe.bind(binding.session),binding.session.getSnapshot.bind(binding.session));
+    const ready=isSource(binding?.session) && isSource(binding?.eventSource);
+    const snapshot=useSource(ready ? binding.session : emptySource);
     const unsupported=data.content.some(b=>b.type!=='text');
-    const unavailable=unsupported || snapshot.running || snapshot.subagent !== null;
-    const hint=unsupported?'此版本暂不支持编辑含附件的消息':snapshot.running?'停止生成后可编辑':'编辑并重新发送';
+    const unavailable=!ready || unsupported || snapshot.running || snapshot.subagent !== null;
+    const hint=!ready?'当前会话不支持原位编辑':unsupported?'此版本暂不支持编辑含附件的消息':snapshot.running?'停止生成后可编辑':'编辑并重新发送';
     async function submit() {
       if(locked.current || !text.trim()) return;
       locked.current=true;setBusy(true);setError('');
