@@ -1,6 +1,6 @@
 {
   "name": "dsh-message-rewind",
-  "version": "0.1.7",
+  "version": "0.2.0",
   "description": "DeepSeek Harness 消息撤回：编辑历史消息，在原对话中回退模型上下文并继续，无需新建会话。",
   "type": "module",
   "license": "MIT",
@@ -34,7 +34,6 @@
     "LICENSE"
   ],
   "engines": {
-
     "node": ">=24.9.0"
   },
   "dsh": {

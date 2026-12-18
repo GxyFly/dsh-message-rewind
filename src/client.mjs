@@ -1,5 +1,5 @@
 import { prepareContent, isSendKey } from './core.mjs';
-import { rewindMarker } from './inline.mjs';
+import { canResend, rewindMarker } from './inline.mjs';
 
 export const name = 'message-rewind-client';
 export const inject = ['slots', 'sessions', 'remote', 'remote.commands'];
@@ -43,6 +43,9 @@ export function apply(ctx) {
         if (event?.type === 'command/run' && event.data.name === 'dsh-rewind-edit' && typeof event.data.commandId === 'string') {
           hidden.push(`[data-chat-flow-key="7:command${CSS.escape(event.data.commandId)}"]`);
         }
+        if (rewindMarker(event) && typeof event.data.message.id === 'string') {
+          hidden.push(`[data-chat-flow-key="17:developer-message${CSS.escape(event.data.message.id)}"]`);
+        }
       }
       return hidden.map(selector => scope+selector+'{display:none!important}').join('');
     }, [entries,sessionId]);
@@ -53,25 +56,30 @@ export function apply(ctx) {
     const data=node.data, prepared=prepareContent(data);
     const [editing,setEditing]=useState(false), [text,setText]=useState(prepared.text);
     const [busy,setBusy]=useState(false), [error,setError]=useState(''), [copied,setCopied]=useState(false);
-    const locked=useRef(false), request=useRef(null);
+    const locked=useRef(false), request=useRef(null), anchor=useRef(null);
     const binding=ctx.sessions.binding(sessionId);
     const ready=isSource(binding?.session) && isSource(binding?.eventSource);
     const snapshot=useSource(ready ? binding.session : emptySource);
-    const unsupported=data.content.some(b=>b.type!=='text');
-    const unavailable=!ready || unsupported || snapshot.running || snapshot.subagent !== null;
-    const hint=!ready?'当前会话不支持原位编辑':unsupported?'此版本暂不支持编辑含附件的消息':snapshot.running?'停止生成后可编辑':'编辑并重新发送';
+    const unsupported=!canResend(data.content);
+    const unavailable=!ready || unsupported || snapshot.subagent != null;
+    const hint=!ready?'当前会话不支持原位编辑':unsupported?'此消息包含暂不支持重发的内容':
+      snapshot.subagent != null?'子会话不支持原地编辑':'编辑并重新发送';
+    function beginEdit() {
+      const headSeq=binding.eventSource.getSnapshot().entries.findLast(e=>e.type==='event')?.event.seq;
+      if (!Number.isSafeInteger(headSeq)) {setError('无法核对当前对话记录，请稍后重试。');return;}
+      anchor.current={headSeq, interrupt:!!snapshot.running};
+      request.current=null;setText(prepared.text);setError('');setEditing(true);
+    }
     async function submit() {
       if(locked.current || !text.trim()) return;
       locked.current=true;setBusy(true);setError('');
       try {
-        if (binding.session.getSnapshot().running) throw new Error('请先停止生成。');
+        if (binding.session.getSnapshot().running && !anchor.current?.interrupt) throw new Error('对话已开始新任务，请重新编辑。');
         if (!document.querySelector('[data-dsh-inline-rewind="'+CSS.escape(String(sessionId))+'"]')) {
           throw new Error('当前对话界面未加载原地编辑支持。');
         }
-        const head=binding.eventSource.getSnapshot().entries.findLast(e=>e.type==='event')?.event.seq;
-        if (!Number.isSafeInteger(head)) throw new Error('无法核对当前对话记录，请稍后重试。');
         if (request.current?.text !== text) request.current={text,requestId:crypto.randomUUID()};
-        const payload=JSON.stringify({...request.current,messageId:data.messageId,headSeq:head});
+        const payload=JSON.stringify({...request.current,...anchor.current,messageId:data.messageId});
         const reply=await ctx.remote.commands.execute(sessionId,'/dsh-rewind-edit '+payload,[]);
         if (!reply.ok) throw new Error(reply.error.message);
         if (reply.value?.result?.kind !== 'success') throw new Error(reply.value?.result?.text || '原地编辑未确认，请稍后重试。');
@@ -87,15 +95,17 @@ export function apply(ctx) {
       renderSlotChain?.('conversation.chat.user.before',{source:data.source,kind:node.kind},{fallback:null}),
       editing ? h('div',{className:'dsh-rw-editor',title:'编辑重发只回退对话上下文，工作区文件保持当前状态。'},
         h('textarea',{'aria-label':'编辑消息',autoFocus:true,value:text,disabled:busy,onChange:e=>setText(e.target.value),onKeyDown:e=>{if(e.key==='Escape'&&!busy){setEditing(false);setError('');} if(isSendKey(e)){e.preventDefault();if(!e.repeat)submit();}}}),
+        prepared.attachments.length>0 && h('div',{className:'dsh-rw-note'},'将保留原消息的 '+prepared.attachments.length+' 个附件'),
+        snapshot.running && h('div',{className:'dsh-rw-note'},'发送时将停止当前生成，已修改的文件会保留。'),
         error&&h('div',{role:'alert',className:'dsh-rw-error'},error),
         h('div',{className:'dsh-rw-buttons'},
           h('button',{type:'button',disabled:busy,onClick:()=>{setEditing(false);setError('');}},'取消'),
-          h('button',{type:'button',className:'dsh-rw-send',disabled:busy||!text.trim(),onClick:submit},busy?'发送中…':'发送')))
+          h('button',{type:'button',className:'dsh-rw-send',disabled:busy||!text.trim(),onClick:submit},busy?'发送中…':snapshot.running?'停止并发送':'发送')))
       : renderFactorySlot('conversation.chat.user.content',{content:prepared,loadImage,facts:{sessionLabels:data.referenceLabels??[],skillNames:data.skillNames??[]},interactive:true}),
       !editing&&h('div',{className:'dsh-rw-actions'},
         h('span',{className:'dsh-rw-clock'},clock),
         button(copied?'已复制':'复制',async()=>{try{await navigator.clipboard.writeText(prepared.text);setCopied(true);}catch{setError('复制失败。');}},icon(copied?'M5 12l4 4L19 6':'M8 8h12v12H8z M4 16V4h12')),
-        button(hint,()=>{request.current=null;setText(prepared.text);setError('');setEditing(true);},icon('M14 5l5 5 M4 20l4-1L20 7a2.1 2.1 0 0 0-3-3L5 16z'),unavailable)),
+        button(hint,beginEdit,icon('M14 5l5 5 M4 20l4-1L20 7a2.1 2.1 0 0 0-3-3L5 16z'),unavailable)),
       !editing&&error&&h('span',{role:'alert',className:'dsh-rw-error'},error));
   }
   ctx.slots.inject('conversation.session.header.utilities',()=>ctx.slots.register({
@@ -120,4 +130,5 @@ const STYLES=`
 .dsh-rw-buttons .dsh-rw-send{background:#202123;border-color:#202123;color:#fff}.dsh-rw-buttons .dsh-rw-send:hover{background:#353638}.dsh-rw-buttons button:disabled{opacity:.5;cursor:default}
 @media(prefers-color-scheme:dark){.dsh-rw-editor{background:#303134;color:#ececec}.dsh-rw-buttons button{background:#404145;border-color:#494a4d;color:#ececec}.dsh-rw-buttons button:hover{background:#4b4c50}.dsh-rw-buttons .dsh-rw-send{background:#ececec;border-color:#ececec;color:#202123}.dsh-rw-buttons .dsh-rw-send:hover{background:#fff}}
 .dsh-rw-error{font-size:12px;color:#c53a3a;margin-top:6px}
+.dsh-rw-note{font-size:12px;opacity:.72;margin-top:6px}
 `;

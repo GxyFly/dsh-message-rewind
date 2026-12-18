@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {prepareContent,isSendKey} from '../src/core.mjs';
+
+test('installation does not depend on a DSH client version',()=>{
+  const pkg=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
+  assert.equal(pkg.engines?.dsh,undefined);
+  assert.equal(pkg.dsh?.engines?.dsh,undefined);
+  const peers=Object.keys(pkg.peerDependencies ?? {});
+  assert.deepEqual(peers.filter(name=>/^(?:@deepseek-ai\/)?dsh(?:-|$)/.test(name)),[]);
+});
 
 test('Enter sends and Shift+Enter preserves a native newline',()=>{
   assert.equal(isSendKey({key:'Enter'}),true);
